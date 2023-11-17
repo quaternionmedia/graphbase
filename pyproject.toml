@@ -1,0 +1,13 @@
+[tool.pdm]
+
+[project]
+name = "graphbase"
+version = "0.1.0"
+description = "Module for saving graphs, nodes, and edges to a database"
+authors = [
+    {name = "Peter Kagstrom", email = "peter.kagstrom@gmail.com"},
+]
+license = {text = "MIT"}
+dependencies = []
+requires-python = ">=3.11"
+readme = "README.md"
