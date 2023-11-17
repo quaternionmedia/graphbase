@@ -11,6 +11,6 @@ If testing alone, run `docker compose up` from this directory with docker runnin
 
 To install locally, `pip install -e .` from this directory
 
-To add as a submodule to another project, run `git submodule add git:github.com/quaternionmedia/graphbase graphbase` from the project directory.
+To add as a submodule to another project, run `git submodule add https://github.com/quaternionmedia/moe.git graphbase` from the project directory.
 
 To test, run `pytest` from this directory.
