@@ -8,6 +8,12 @@ authors = [
     {name = "Peter Kagstrom", email = "peter.kagstrom@gmail.com"},
 ]
 license = {text = "MIT"}
-dependencies = []
+dependencies = [
+    "networkx",
+    "pymongo",
+    "fastapi",
+    "pytest",
+    "uvicorn"
+]
 requires-python = ">=3.11"
 readme = "README.md"

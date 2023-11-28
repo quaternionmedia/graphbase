@@ -7,29 +7,31 @@ import networkx as nx
 graphdb = APIRouter()
 
 # Create MongoDB client instance and connect to the database
-client = MongoClient("mongodb://root:example@localhost:27017/?authSource=admin")
+# client = MongoClient("mongodb://root:example@localhost:27017/?authSource=admin")
+
+# This is using the container network so
+# the two containers can talk to each other
+client = MongoClient("mongodb://mongodb:27017/")
 
 db = client["graphbase"]
 graph_collection = db["graph"]
 
-# Ensure that there is an index on the 'name' field of the graph documents for efficient retrieval
-graph_collection.create_index("name", unique=True)
+# Check if the index exists before creating it
+index_name = "name_1"  # Name of the index, 'name_1' for an index on the 'name' field
+if index_name not in graph_collection.index_information():
+    # Ensure that there is an index on the 'name' field of the graph documents for efficient retrieval
+    graph_collection.create_index("name", unique=True)
+
 
 # Utility function to serialize NetworkX graph to a structure suitable for MongoDB
 def serialize_graph(name, graph):
     data = nx.node_link_data(graph)
-    return {
-        "name": name,
-        "nodes": data['nodes'],
-        "edges": data['links']
-    }
+    return {"name": name, "nodes": data["nodes"], "edges": data["links"]}
+
 
 # Utility function to deserialize MongoDB document to a NetworkX graph
 def deserialize_graph(document):
-    data = {
-        "nodes": document['nodes'],
-        "links": document['edges']
-    }
+    data = {"nodes": document["nodes"], "links": document["edges"]}
     return nx.node_link_graph(data)
 
 
@@ -39,7 +41,25 @@ async def root():
     for route in graphdb.routes:
         routes.append(route.path)
     return routes
-    
+
+
+@graphdb.post("/graph/insert")
+async def insert_graph(name: str, graph_data: dict):
+    if graph_collection.find_one({"name": name}):
+        raise HTTPException(status_code=400, detail="Graph already exists")
+
+    # TODO: Add Validation for graph_data to
+    # Make sure standardized to Gravis format in terms of themeing
+    # We will need to make sure that we get BaseType and NodeType
+    # Loook at handling Parents and Children, either by list of ids (not required to nest graphs)
+    # or if Gravis has a way to handle this based on edges
+
+    graph: nx.Graph = nx.node_link_graph(graph_data)
+    ser_graph_data = serialize_graph(name, graph)
+    graph_collection.insert_one(ser_graph_data)
+    return {"message": "Graph created successfully"}
+
+
 @graphdb.post("/graph/{name}")
 async def create_graph(name: str):
     if graph_collection.find_one({"name": name}):
@@ -50,6 +70,7 @@ async def create_graph(name: str):
     graph_collection.insert_one(graph_data)
     return {"message": "Graph created successfully"}
 
+
 @graphdb.get("/graph/{name}")
 async def read_graph(name: str):
     document = graph_collection.find_one({"name": name})
@@ -59,54 +80,60 @@ async def read_graph(name: str):
     graph = deserialize_graph(document)
     return nx.node_link_data(graph)
 
+
 @graphdb.get("/graphs")
 async def list_graphs():
     documents = graph_collection.find()
-    return [document['name'] for document in documents]
+    return [document["name"] for document in documents]
+
 
 @graphdb.post("/graph/{name}/node")
 async def create_node(name: str, node_id: str):
     result = graph_collection.find_one_and_update(
         {"name": name},
         {"$addToSet": {"nodes": {"id": node_id}}},
-        return_document=ReturnDocument.AFTER
+        return_document=ReturnDocument.AFTER,
     )
     if not result:
         raise HTTPException(status_code=404, detail="Graph not found")
     return {"message": "Node created successfully"}
+
 
 @graphdb.post("/graph/{name}/edge")
 async def create_edge(name: str, source: str, target: str):
     result = graph_collection.find_one_and_update(
         {"name": name},
         {"$addToSet": {"edges": {"source": source, "target": target}}},
-        return_document=ReturnDocument.AFTER
+        return_document=ReturnDocument.AFTER,
     )
     if not result:
         raise HTTPException(status_code=404, detail="Graph not found")
     return {"message": "Edge created successfully"}
+
 
 @graphdb.delete("/graph/{name}/node")
 async def delete_node(name: str, node_id: str):
     result = graph_collection.find_one_and_update(
         {"name": name},
         {"$pull": {"nodes": {"id": node_id}}},
-        return_document=ReturnDocument.AFTER
+        return_document=ReturnDocument.AFTER,
     )
     if not result:
         raise HTTPException(status_code=404, detail="Graph not found")
     return {"message": "Node deleted successfully"}
+
 
 @graphdb.delete("/graph/{name}/edge")
 async def delete_edge(name: str, source: str, target: str):
     result = graph_collection.find_one_and_update(
         {"name": name},
         {"$pull": {"edges": {"source": source, "target": target}}},
-        return_document=ReturnDocument.AFTER
+        return_document=ReturnDocument.AFTER,
     )
     if not result:
         raise HTTPException(status_code=404, detail="Graph not found")
     return {"message": "Edge deleted successfully"}
+
 
 @graphdb.delete("/graph/{name}")
 async def delete_graph(name: str):
@@ -114,6 +141,7 @@ async def delete_graph(name: str):
     if not result.deleted_count:
         raise HTTPException(status_code=404, detail="Graph not found")
     return {"message": "Graph deleted successfully"}
+
 
 # Run the FastAPI app
 if __name__ == "__main__":
