@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, APIRouter
+from fastapi import FastAPI, HTTPException, APIRouter, Body
 from pymongo import MongoClient
 from pymongo.collection import ReturnDocument
 import networkx as nx
@@ -16,11 +16,11 @@ client = MongoClient("mongodb://mongodb:27017/")
 db = client["graphbase"]
 graph_collection = db["graph"]
 
-# Check if the index exists before creating it
-index_name = "name_1"  # Name of the index, 'name_1' for an index on the 'name' field
-if index_name not in graph_collection.index_information():
-    # Ensure that there is an index on the 'name' field of the graph documents for efficient retrieval
-    graph_collection.create_index("name", unique=True)
+# # Check if the index exists before creating it
+# index_name = "name_1"  # Name of the index, 'name_1' for an index on the 'name' field
+# if index_name not in graph_collection.index_information():
+#     # Ensure that there is an index on the 'name' field of the graph documents for efficient retrieval
+#     graph_collection.create_index("name", unique=True)
 
 
 # Utility function to serialize NetworkX graph to a structure suitable for MongoDB
@@ -37,14 +37,19 @@ def deserialize_graph(document):
 
 @graphdb.get("/")
 async def root():
-    routes = []
-    for route in graphdb.routes:
-        routes.append(route.path)
-    return routes
+    pass
+
+    #TODO: graphdb.routes is a list of BaseRoute objects, path is only an attribute of Route objects
+    # Code has depreciation warning for this attribute
+
+    # routes = []
+    # for route in graphdb.routes:
+    #     routes.append(route.path)
+    # return routes
 
 
-@graphdb.post("/graph/insert_serialized")
-async def insert_serialized_graph(name: str, ser_graph_data: dict):
+@graphdb.post("/graph/insert/{name}")
+async def insert_graph(name: str, body: dict = Body(...)):
     if graph_collection.find_one({"name": name}):
         raise HTTPException(status_code=409, detail="Graph already exists")
 
@@ -52,25 +57,12 @@ async def insert_serialized_graph(name: str, ser_graph_data: dict):
     # Make sure standardized to Gravis format in terms of themeing
     # We will need to make sure that we get BaseType and NodeType
     # Loook at handling Parents and Children, either by list of ids (not required to nest graphs)
-    # or if Gravis has a way to handle this based on edges  
+    # or if Gravis has a way to handle this based on edges
+    try:
+        graph: nx.Graph = nx.node_link_graph(body["graph_data"])
+    except KeyError as e:
+        raise HTTPException(status_code=400, detail=f"Missing key in graph_data: {e}")
 
-    # insert the serialized graph data into the database
-    result = graph_collection.insert_one(ser_graph_data)
-    return {"message": "Graph created successfully", "id": str(result.inserted_id)}
-
-
-@graphdb.post("/graph/insert")
-async def insert_graph(name: str, graph_data: dict):
-    if graph_collection.find_one({"name": name}):
-        raise HTTPException(status_code=409, detail="Graph already exists")
-
-    # TODO: Add Validation for graph_data to
-    # Make sure standardized to Gravis format in terms of themeing  
-
-    # convert graph_data to nx.Graph
-    graph: nx.Graph = nx.node_link_graph(graph_data["graph_data"])
-
-    # serialize the graph
     ser_graph_data = serialize_graph(name, graph)
 
     # insert the graph into the database
@@ -96,7 +88,9 @@ async def read_graph(name: str):
         raise HTTPException(status_code=404, detail="Graph not found")
 
     graph = deserialize_graph(document)
-    return nx.node_link_data(graph)
+    graph_data = dict(nx.node_link_data(graph))  # This will be a dictionary
+    graph_data["name"] = name # Now you can add the name
+    return graph_data
 
 
 @graphdb.get("/graphs")
