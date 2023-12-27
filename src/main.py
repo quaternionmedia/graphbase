@@ -43,21 +43,39 @@ async def root():
     return routes
 
 
-@graphdb.post("/graph/insert")
-async def insert_graph(name: str, graph_data: dict):
+@graphdb.post("/graph/insert_serialized")
+async def insert_serialized_graph(name: str, ser_graph_data: dict):
     if graph_collection.find_one({"name": name}):
-        raise HTTPException(status_code=400, detail="Graph already exists")
+        raise HTTPException(status_code=409, detail="Graph already exists")
 
     # TODO: Add Validation for graph_data to
     # Make sure standardized to Gravis format in terms of themeing
     # We will need to make sure that we get BaseType and NodeType
     # Loook at handling Parents and Children, either by list of ids (not required to nest graphs)
-    # or if Gravis has a way to handle this based on edges
+    # or if Gravis has a way to handle this based on edges  
 
-    graph: nx.Graph = nx.node_link_graph(graph_data)
+    # insert the serialized graph data into the database
+    result = graph_collection.insert_one(ser_graph_data)
+    return {"message": "Graph created successfully", "id": str(result.inserted_id)}
+
+
+@graphdb.post("/graph/insert")
+async def insert_graph(name: str, graph_data: dict):
+    if graph_collection.find_one({"name": name}):
+        raise HTTPException(status_code=409, detail="Graph already exists")
+
+    # TODO: Add Validation for graph_data to
+    # Make sure standardized to Gravis format in terms of themeing  
+
+    # convert graph_data to nx.Graph
+    graph: nx.Graph = nx.node_link_graph(graph_data["graph_data"])
+
+    # serialize the graph
     ser_graph_data = serialize_graph(name, graph)
-    graph_collection.insert_one(ser_graph_data)
-    return {"message": "Graph created successfully"}
+
+    # insert the graph into the database
+    result = graph_collection.insert_one(ser_graph_data)
+    return {"message": "Graph created successfully", "id": str(result.inserted_id)}
 
 
 @graphdb.post("/graph/{name}")
