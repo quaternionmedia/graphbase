@@ -23,6 +23,11 @@ if index_name not in graph_collection.index_information():
     graph_collection.create_index("name", unique=True)
 
 
+# Utility function to take NetworkX graph json data and structure it for MongoDB
+def prepare_graph_data(name, graph_data):
+    return {"name": name, "nodes": graph_data["nodes"], "edges": graph_data["links"]}
+
+
 # Utility function to serialize NetworkX graph to a structure suitable for MongoDB
 def serialize_graph(name, graph):
     data = nx.node_link_data(graph)
@@ -43,39 +48,35 @@ async def root():
     return routes
 
 
-@graphdb.post("/graph/insert_serialized")
-async def insert_serialized_graph(name: str, ser_graph_data: dict):
+@graphdb.post("/graph/insert")
+async def insert_graph(name: str, graph_data: dict):
+    """Insert graph data into the database. 
+
+    Use:
+        Use the nx.node_link_data(graph) function to get the graph_data
+
+    Args:
+        name (str): Name of the graph
+        graph_data (dict): NetworkX graph data
+
+    Raises:
+        HTTPException: If graph already exists
+
+    Returns:
+        dict: Insertion result {mongo_msg:inserted_id}
+    """
     if graph_collection.find_one({"name": name}):
         raise HTTPException(status_code=409, detail="Graph already exists")
 
     # TODO: Add Validation for graph_data to
     # Make sure standardized to Gravis format in terms of themeing
-    # We will need to make sure that we get BaseType and NodeType
-    # Loook at handling Parents and Children, either by list of ids (not required to nest graphs)
-    # or if Gravis has a way to handle this based on edges  
-
-    # insert the serialized graph data into the database
-    result = graph_collection.insert_one(ser_graph_data)
-    return {"message": "Graph created successfully", "id": str(result.inserted_id)}
-
-
-@graphdb.post("/graph/insert")
-async def insert_graph(name: str, graph_data: dict):
-    if graph_collection.find_one({"name": name}):
-        raise HTTPException(status_code=409, detail="Graph already exists")
-
-    # TODO: Add Validation for graph_data to
-    # Make sure standardized to Gravis format in terms of themeing  
-
-    # convert graph_data to nx.Graph
-    graph: nx.Graph = nx.node_link_graph(graph_data["graph_data"])
 
     # serialize the graph
-    ser_graph_data = serialize_graph(name, graph)
+    ser_graph_data = prepare_graph_data(name, graph_data)
 
     # insert the graph into the database
     result = graph_collection.insert_one(ser_graph_data)
-    return {"message": "Graph created successfully", "id": str(result.inserted_id)}
+    return {"message": "Graph inserted successfully", "id": str(result.inserted_id)}
 
 
 @graphdb.post("/graph/{name}")
@@ -91,6 +92,20 @@ async def create_graph(name: str):
 
 @graphdb.get("/graph/{name}")
 async def read_graph(name: str):
+    """Read graph data from the database.
+
+    Use:
+        Use the nx.node_link_graph(returned_data) function to get a NetworkX graph
+
+    Args:
+        name (str): Name of the graph
+
+    Raises:
+        HTTPException: If graph not found
+
+    Returns:
+        dict: NetworkX graph data
+    """
     document = graph_collection.find_one({"name": name})
     if not document:
         raise HTTPException(status_code=404, detail="Graph not found")
