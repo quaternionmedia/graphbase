@@ -177,10 +177,8 @@ async def delete_graph(name: str):
 
 
 # Run the FastAPI app
+app = FastAPI()
+app.include_router(graphdb) 
 if __name__ == "__main__":
-    import uvicorn
-
-    app = FastAPI()
-    app.include_router(graphdb)
-
+    import uvicorn 
     uvicorn.run(app, host="0.0.0.0", port=8000)
