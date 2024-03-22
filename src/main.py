@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException, APIRouter
+from fastapi.middleware.cors import CORSMiddleware
 from pymongo import MongoClient
 from pymongo.collection import ReturnDocument
 import networkx as nx
@@ -178,6 +179,16 @@ async def delete_graph(name: str):
 
 # Run the FastAPI app
 app = FastAPI()
+
+# Add CORS middleware to the FastAPI app
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins="*",  # Allow specified origins or * for any
+    allow_credentials=True,
+    allow_methods=["*"],  # Allows all methods
+    allow_headers=["*"],  # Allows all headers
+)
+
 app.include_router(graphdb) 
 if __name__ == "__main__":
     import uvicorn 
