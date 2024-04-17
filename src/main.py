@@ -176,11 +176,10 @@ async def delete_graph(name: str):
     return {"message": "Graph deleted successfully"}
 
 
-# Run the FastAPI app
+app = FastAPI()
+app.include_router(graphdb)
+
+# The following block is only used when running this script directly, not through Dockerfile
 if __name__ == "__main__":
-    import uvicorn
-
-    app = FastAPI()
-    app.include_router(graphdb)
-
+    import uvicorn 
     uvicorn.run(app, host="0.0.0.0", port=8000)
