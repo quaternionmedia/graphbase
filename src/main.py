@@ -161,6 +161,64 @@ async def delete_graph(name: str):
     return {"message": "Graph deleted successfully"}
 
 
+# ── Bookmark routes (lightweight named source references) ──────────────────────
+# A "bookmark" stores the parse inputs (GitHub URL + settings) under a
+# user-chosen name so the user can re-stream a repo without re-typing the URL.
+# Stored in a separate 'bookmarks' collection to keep it cleanly distinct from
+# the full-graph data in 'graph'.
+
+_bookmarks: Collection | None = None
+
+
+def _get_bookmarks() -> Collection:
+    global _bookmarks
+    if _bookmarks is None:
+        col = _get_collection()          # triggers the lazy MongoClient init
+        _bookmarks = col.database["bookmarks"]
+        if "name_1" not in _bookmarks.index_information():
+            _bookmarks.create_index("name", unique=True)
+    return _bookmarks
+
+
+@graphdb.post("/bookmarks")
+async def save_bookmark(name: str, url: str, layout: str = "compound_layout",
+                        depth: int = 2, extensions: str = ""):
+    """Save a named parse-source bookmark (URL + settings)."""
+    bk = _get_bookmarks()
+    import time
+    entry = {
+        "name": name,
+        "url": url,
+        "layout": layout,
+        "depth": depth,
+        "extensions": [e.strip() for e in extensions.split(",") if e.strip()],
+        "saved_at": int(time.time()),
+    }
+    if bk.find_one({"name": name}):
+        bk.replace_one({"name": name}, entry)
+    else:
+        bk.insert_one(entry)
+    return {"message": "Bookmark saved", "name": name}
+
+
+@graphdb.get("/bookmarks")
+async def list_bookmarks():
+    """List all saved bookmarks."""
+    bk = _get_bookmarks()
+    docs = list(bk.find({}, {"_id": 0}))
+    return docs
+
+
+@graphdb.delete("/bookmarks/{name}")
+async def delete_bookmark(name: str):
+    """Delete a named bookmark."""
+    bk = _get_bookmarks()
+    result = bk.delete_one({"name": name})
+    if not result.deleted_count:
+        raise HTTPException(status_code=404, detail="Bookmark not found")
+    return {"message": "Bookmark deleted"}
+
+
 if __name__ == "__main__":
     import uvicorn
 
