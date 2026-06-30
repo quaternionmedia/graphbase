@@ -58,6 +58,36 @@ def deserialize_graph(document: dict) -> nx.Graph:
     return nx.node_link_graph(data)
 
 
+# ── History collection ─────────────────────────────────────────────────────────
+# Each document stores one render snapshot keyed by (url_hash, captured_at).
+# url_hash is the first 16 hex chars of SHA-256(url), matching CacheService's
+# repo-key scheme so the two can be correlated by URL without storing the full URL
+# in multiple places.  Entries are capped at MAX_HISTORY_ENTRIES per URL to
+# prevent unbounded growth; oldest entries are pruned on each append.
+
+MAX_HISTORY_ENTRIES = 20
+
+_history: Collection | None = None
+
+
+def _get_history() -> Collection:
+    global _history
+    if _history is None:
+        col = _get_collection()
+        _history = col.database["history"]
+        if "url_hash_captured_1" not in _history.index_information():
+            _history.create_index(
+                [("url_hash", 1), ("captured_at", -1)],
+                name="url_hash_captured_1",
+            )
+    return _history
+
+
+def _url_hash(url: str) -> str:
+    import hashlib
+    return hashlib.sha256(url.encode()).hexdigest()[:16]
+
+
 # ── Routes ─────────────────────────────────────────────────────────────────────
 
 @graphdb.get("/")
@@ -273,6 +303,69 @@ async def delete_bookmark(name: str):
     if not result.deleted_count:
         raise HTTPException(status_code=404, detail="Bookmark not found")
     return {"message": "Bookmark deleted"}
+
+
+# ── History routes ─────────────────────────────────────────────────────────────
+
+@graphdb.post("/history")
+async def append_history(url: str, entry: dict):
+    """Append a render snapshot to the history for this URL.
+
+    ``entry`` should be ``{nodes, edges, meta}`` in the same format as
+    snapshots.  The backend assigns ``url_hash`` and ``captured_at``.
+    Oldest entries are pruned once the per-URL cap is reached.
+    """
+    import time
+    col = _get_history()
+    h = _url_hash(url)
+    ts = int(time.time())
+    col.insert_one({"url_hash": h, "url": url, "captured_at": ts, **entry})
+    # Prune oldest beyond the cap (keep the MAX most recent)
+    docs_to_keep = list(
+        col.find({"url_hash": h}, {"_id": 1})
+           .sort("captured_at", -1)
+           .limit(MAX_HISTORY_ENTRIES)
+    )
+    if len(docs_to_keep) >= MAX_HISTORY_ENTRIES:
+        keep_ids = [d["_id"] for d in docs_to_keep]
+        col.delete_many({"url_hash": h, "_id": {"$nin": keep_ids}})
+    return {"message": "History entry added", "url_hash": h, "captured_at": ts}
+
+
+@graphdb.get("/history/{url_hash}")
+async def list_history(url_hash: str):
+    """List history entries for a URL hash (metadata only, no node/edge payloads)."""
+    col = _get_history()
+    docs = list(
+        col.find(
+            {"url_hash": url_hash},
+            {"_id": 0, "nodes": 0, "edges": 0},
+        ).sort("captured_at", -1)
+    )
+    return docs
+
+
+@graphdb.get("/history/{url_hash}/{captured_at}")
+async def get_history_entry(url_hash: str, captured_at: int):
+    """Retrieve a specific history entry (full data including nodes and edges)."""
+    col = _get_history()
+    doc = col.find_one(
+        {"url_hash": url_hash, "captured_at": captured_at},
+        {"_id": 0},
+    )
+    if not doc:
+        raise HTTPException(status_code=404, detail="History entry not found")
+    return doc
+
+
+@graphdb.delete("/history/{url_hash}/{captured_at}")
+async def delete_history_entry(url_hash: str, captured_at: int):
+    """Delete a specific history entry."""
+    col = _get_history()
+    result = col.delete_one({"url_hash": url_hash, "captured_at": captured_at})
+    if not result.deleted_count:
+        raise HTTPException(status_code=404, detail="History entry not found")
+    return {"message": "History entry deleted"}
 
 
 if __name__ == "__main__":
