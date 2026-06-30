@@ -161,6 +161,62 @@ async def delete_graph(name: str):
     return {"message": "Graph deleted successfully"}
 
 
+# ── Snapshot routes (full node+edge graph stored in gJGF-adjacent format) ─────
+# A "snapshot" stores the fully-computed graph (positions + visual grammar)
+# under a user-chosen name so it can be replayed instantly without re-streaming.
+# Stored separately from both the graph collection (nx.node_link_data format)
+# and the bookmarks collection (URL-only) to keep lifecycle contracts clear.
+
+_snapshots: Collection | None = None
+
+
+def _get_snapshots() -> Collection:
+    global _snapshots
+    if _snapshots is None:
+        col = _get_collection()
+        _snapshots = col.database["snapshots"]
+        if "name_1" not in _snapshots.index_information():
+            _snapshots.create_index("name", unique=True)
+    return _snapshots
+
+
+@graphdb.post("/snapshots")
+async def save_snapshot(name: str, snapshot: dict):
+    """Upsert a named graph snapshot: {nodes, edges, meta}."""
+    import time
+    col = _get_snapshots()
+    entry = {"name": name, **snapshot, "saved_at": int(time.time())}
+    col.replace_one({"name": name}, entry, upsert=True)
+    return {"message": "Snapshot saved", "name": name}
+
+
+@graphdb.get("/snapshots")
+async def list_snapshots():
+    """List snapshot names + metadata (excludes node/edge payloads)."""
+    col = _get_snapshots()
+    return list(col.find({}, {"_id": 0, "nodes": 0, "edges": 0}))
+
+
+@graphdb.get("/snapshots/{name}")
+async def get_snapshot(name: str):
+    """Retrieve a full snapshot including nodes and edges."""
+    col = _get_snapshots()
+    doc = col.find_one({"name": name}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    return doc
+
+
+@graphdb.delete("/snapshots/{name}")
+async def delete_snapshot(name: str):
+    """Delete a named snapshot."""
+    col = _get_snapshots()
+    result = col.delete_one({"name": name})
+    if not result.deleted_count:
+        raise HTTPException(status_code=404, detail="Snapshot not found")
+    return {"message": "Snapshot deleted"}
+
+
 # ── Bookmark routes (lightweight named source references) ──────────────────────
 # A "bookmark" stores the parse inputs (GitHub URL + settings) under a
 # user-chosen name so the user can re-stream a repo without re-typing the URL.
