@@ -1,4 +1,6 @@
+import hashlib
 import os
+import time
 
 from fastapi import FastAPI, HTTPException, APIRouter
 from pymongo import MongoClient
@@ -84,7 +86,6 @@ def _get_history() -> Collection:
 
 
 def _url_hash(url: str) -> str:
-    import hashlib
     return hashlib.sha256(url.encode()).hexdigest()[:16]
 
 
@@ -213,9 +214,9 @@ def _get_snapshots() -> Collection:
 @graphdb.post("/snapshots")
 async def save_snapshot(name: str, snapshot: dict):
     """Upsert a named graph snapshot: {nodes, edges, meta}."""
-    import time
     col = _get_snapshots()
-    entry = {"name": name, **snapshot, "saved_at": int(time.time())}
+    # Computed fields go AFTER the spread so they cannot be overridden by body content.
+    entry = {**snapshot, "name": name, "saved_at": int(time.time())}
     col.replace_one({"name": name}, entry, upsert=True)
     return {"message": "Snapshot saved", "name": name}
 
@@ -315,20 +316,21 @@ async def append_history(url: str, entry: dict):
     snapshots.  The backend assigns ``url_hash`` and ``captured_at``.
     Oldest entries are pruned once the per-URL cap is reached.
     """
-    import time
     col = _get_history()
     h = _url_hash(url)
     ts = int(time.time())
-    col.insert_one({"url_hash": h, "url": url, "captured_at": ts, **entry})
+    # Computed fields go AFTER the spread so they cannot be overridden by body content.
+    col.insert_one({**entry, "url_hash": h, "url": url, "captured_at": ts})
     # Prune oldest beyond the cap (keep the MAX most recent)
     docs_to_keep = list(
         col.find({"url_hash": h}, {"_id": 1})
            .sort("captured_at", -1)
            .limit(MAX_HISTORY_ENTRIES)
     )
-    if len(docs_to_keep) >= MAX_HISTORY_ENTRIES:
-        keep_ids = [d["_id"] for d in docs_to_keep]
-        col.delete_many({"url_hash": h, "_id": {"$nin": keep_ids}})
+    # Always prune: delete everything not in the MAX most recent.
+    # At exactly MAX entries this is a cheap no-op; over cap it removes the excess.
+    keep_ids = [d["_id"] for d in docs_to_keep]
+    col.delete_many({"url_hash": h, "_id": {"$nin": keep_ids}})
     return {"message": "History entry added", "url_hash": h, "captured_at": ts}
 
 
