@@ -5,6 +5,7 @@ import time
 from fastapi import FastAPI, HTTPException, APIRouter
 from pymongo import MongoClient
 from pymongo.collection import Collection, ReturnDocument
+from pymongo.errors import PyMongoError
 import networkx as nx
 
 
@@ -19,14 +20,36 @@ _collection: Collection | None = None
 
 
 def _get_collection() -> Collection:
-    """Return the graph collection, connecting and creating the index on first call."""
+    """Return the graph collection, connecting and creating the index on first call.
+
+    Every route in this module goes through here (directly or via the other
+    _get_*() helpers below), so this is the one place that needs to turn an
+    unreachable MongoDB into a clean, catchable failure. MongoClient() itself
+    doesn't block or raise -- the actual connection attempt happens lazily on
+    the first real operation (index_information() here), which is where
+    ServerSelectionTimeoutError previously surfaced as an unhandled
+    exception: FastAPI's default handling for an *unhandled* exception
+    produces a raw 500 with no CORS headers (CORSMiddleware only decorates
+    normal, handled responses), which browsers report as an opaque CORS
+    failure that masks the real "MongoDB isn't reachable" cause. Raising
+    HTTPException instead keeps this on the normal, CORS-decorated response
+    path and gives the client an actual, actionable error.
+    """
     global _client, _collection
     if _collection is None:
-        _client = MongoClient(_MONGO_URI, serverSelectionTimeoutMS=2000)
-        db = _client["graphbase"]
-        _collection = db["graph"]
-        if "name_1" not in _collection.index_information():
-            _collection.create_index("name", unique=True)
+        try:
+            _client = MongoClient(_MONGO_URI, serverSelectionTimeoutMS=2000)
+            db = _client["graphbase"]
+            _collection = db["graph"]
+            if "name_1" not in _collection.index_information():
+                _collection.create_index("name", unique=True)
+        except PyMongoError as exc:
+            _client = None
+            _collection = None
+            raise HTTPException(
+                status_code=503,
+                detail=f"Graphbase unavailable: could not connect to MongoDB at {_MONGO_URI!r} ({exc})",
+            ) from exc
     return _collection
 
 
