@@ -1,3 +1,6 @@
+import networkx as nx
+import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from src.main import graphdb
 
@@ -6,7 +9,10 @@ from src.main import graphdb
 
 
 # set client to connect to database container
-client = TestClient(graphdb)
+# the router is served by an app, as a project that mounts it does
+app = FastAPI()
+app.include_router(graphdb)
+client = TestClient(app)
 
 
 # ensure that the root route returns a list of routes
@@ -145,3 +151,17 @@ def test_list_graphs_empty_again():
     response = client.get("/graphs")
     assert response.status_code == 200
     assert response.json() == []
+
+
+# ensure that a graph sent under either of networkx's names for edges comes back whole
+@pytest.mark.parametrize("edges", ["links", "edges"])
+def test_insert_graph(edges):
+    graph = nx.path_graph(3, create_using=nx.MultiGraph)
+    data = nx.node_link_data(graph, edges=edges)
+    assert client.post("/graph/insert?name=sent", json=data).status_code == 200
+    try:
+        read = client.get("/graph/sent").json()
+        back = nx.node_link_graph(read, edges="links")
+        assert nx.utils.graphs_equal(back, graph)
+    finally:
+        client.delete("/graph/sent")

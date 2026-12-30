@@ -44,18 +44,25 @@ def get_db():
 
 # ── Utility helpers ────────────────────────────────────────────────────────────
 
+# The API's name for a graph's edges. networkx's own default is "links" or "edges"
+# by version, so every call names it.
+EDGES = "links"
+
+
 def prepare_graph_data(name: str, graph_data: dict) -> dict:
-    return {"name": name, "nodes": graph_data["nodes"], "edges": graph_data["links"]}
+    # A client on a networkx whose default is "edges" sends that.
+    edges = graph_data[EDGES] if EDGES in graph_data else graph_data["edges"]
+    return {"name": name, "nodes": graph_data["nodes"], "edges": edges}
 
 
 def serialize_graph(name: str, graph: nx.Graph) -> dict:
-    data = nx.node_link_data(graph)
-    return {"name": name, "nodes": data["nodes"], "edges": data["links"]}
+    data = nx.node_link_data(graph, edges=EDGES)
+    return {"name": name, "nodes": data["nodes"], "edges": data[EDGES]}
 
 
 def deserialize_graph(document: dict) -> nx.Graph:
-    data = {"nodes": document["nodes"], "links": document["edges"]}
-    return nx.node_link_graph(data)
+    data = {"nodes": document["nodes"], EDGES: document["edges"]}
+    return nx.node_link_graph(data, edges=EDGES)
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
@@ -86,12 +93,12 @@ async def create_graph(name: str):
 
 @graphdb.get("/graph/{name}")
 async def read_graph(name: str):
-    """Read graph data; use nx.node_link_graph(result) to reconstruct."""
+    """Read graph data; use nx.node_link_graph(result, edges="links") to reconstruct."""
     col = _get_collection()
     document = col.find_one({"name": name})
     if not document:
         raise HTTPException(status_code=404, detail="Graph not found")
-    return nx.node_link_data(deserialize_graph(document))
+    return nx.node_link_data(deserialize_graph(document), edges=EDGES)
 
 
 @graphdb.get("/graphs")
