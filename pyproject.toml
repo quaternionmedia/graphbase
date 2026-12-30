@@ -12,10 +12,11 @@ readme = "README.md"
 license = {text = "MIT"}
 
 dependencies = [
-    "networkx",
+    "networkx>=3.4",
     "pymongo",
     "fastapi",
     "pytest",
+    "httpx",
     "uvicorn"
 ]
 

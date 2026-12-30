@@ -1,128 +1,116 @@
+import os
+
 from fastapi import FastAPI, HTTPException, APIRouter
 from pymongo import MongoClient
-from pymongo.collection import ReturnDocument
+from pymongo.collection import Collection, ReturnDocument
 import networkx as nx
 
 
 graphdb = APIRouter()
 
-# Create MongoDB client instance and connect to the database
-# client = MongoClient("mongodb://root:example@localhost:27017/?authSource=admin")
+# MONGODB_URI controls the connection.  Falls back to localhost for local dev;
+# in Docker Compose the service is reachable at mongodb://mongodb:27017/.
+_MONGO_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017/")
 
-# This is using the container network so
-# the two containers can talk to each other
-client = MongoClient("mongodb://mongodb:27017/")
-
-db = client["graphbase"]
-graph_collection = db["graph"]
-
-# Check if the index exists before creating it
-index_name = "name_1"  # Name of the index, 'name_1' for an index on the 'name' field
-if index_name not in graph_collection.index_information():
-    # Ensure that there is an index on the 'name' field of the graph documents for efficient retrieval
-    graph_collection.create_index("name", unique=True)
+_client: MongoClient | None = None
+_collection: Collection | None = None
 
 
-# Utility function to take NetworkX graph json data and structure it for MongoDB
-def prepare_graph_data(name, graph_data):
-    return {"name": name, "nodes": graph_data["nodes"], "edges": graph_data["links"]}
+def _get_collection() -> Collection:
+    """Return the graph collection, connecting and creating the index on first call."""
+    global _client, _collection
+    if _collection is None:
+        _client = MongoClient(_MONGO_URI, serverSelectionTimeoutMS=2000)
+        db = _client["graphbase"]
+        _collection = db["graph"]
+        if "name_1" not in _collection.index_information():
+            _collection.create_index("name", unique=True)
+    return _collection
 
 
-# Utility function to serialize NetworkX graph to a structure suitable for MongoDB
-def serialize_graph(name, graph):
-    data = nx.node_link_data(graph)
-    return {"name": name, "nodes": data["nodes"], "edges": data["links"]}
+def get_db():
+    """Return the 'graphbase' Mongo database.
+
+    Triggers lazy connection on first call.  Other modules (e.g. CacheService)
+    can call this to get a collection in the same database without spinning up
+    a second MongoClient.  Returns None if MongoDB is unreachable.
+    """
+    try:
+        col = _get_collection()
+        return col.database
+    except Exception:
+        return None
 
 
-# Utility function to deserialize MongoDB document to a NetworkX graph
-def deserialize_graph(document):
-    data = {"nodes": document["nodes"], "links": document["edges"]}
-    return nx.node_link_graph(data)
+# ── Utility helpers ────────────────────────────────────────────────────────────
 
+# The API's name for a graph's edges. networkx's own default is "links" or "edges"
+# by version, so every call names it.
+EDGES = "links"
+
+
+def prepare_graph_data(name: str, graph_data: dict) -> dict:
+    # A client on a networkx whose default is "edges" sends that.
+    edges = graph_data[EDGES] if EDGES in graph_data else graph_data["edges"]
+    return {"name": name, "nodes": graph_data["nodes"], "edges": edges}
+
+
+def serialize_graph(name: str, graph: nx.Graph) -> dict:
+    data = nx.node_link_data(graph, edges=EDGES)
+    return {"name": name, "nodes": data["nodes"], "edges": data[EDGES]}
+
+
+def deserialize_graph(document: dict) -> nx.Graph:
+    data = {"nodes": document["nodes"], EDGES: document["edges"]}
+    return nx.node_link_graph(data, edges=EDGES)
+
+
+# ── Routes ─────────────────────────────────────────────────────────────────────
 
 @graphdb.get("/")
 async def root():
-    routes = []
-    for route in graphdb.routes:
-        routes.append(route.path)
-    return routes
+    return [route.path for route in graphdb.routes]
 
 
 @graphdb.post("/graph/insert")
 async def insert_graph(name: str, graph_data: dict):
-    """Insert graph data into the database. 
-
-    Use:
-        Use the nx.node_link_data(graph) function to get the graph_data
-
-    Args:
-        name (str): Name of the graph
-        graph_data (dict): NetworkX graph data
-
-    Raises:
-        HTTPException: If graph already exists
-
-    Returns:
-        dict: Insertion result {mongo_msg:inserted_id}
-    """
-    if graph_collection.find_one({"name": name}):
+    """Insert graph data (nx.node_link_data format) into the database."""
+    col = _get_collection()
+    if col.find_one({"name": name}):
         raise HTTPException(status_code=409, detail="Graph already exists")
-
-    # TODO: Add Validation for graph_data to
-    # Make sure standardized to Gravis format in terms of themeing
-
-    # serialize the graph
-    ser_graph_data = prepare_graph_data(name, graph_data)
-
-    # insert the graph into the database
-    result = graph_collection.insert_one(ser_graph_data)
+    result = col.insert_one(prepare_graph_data(name, graph_data))
     return {"message": "Graph inserted successfully", "id": str(result.inserted_id)}
 
 
 @graphdb.post("/graph/{name}")
 async def create_graph(name: str):
-    if graph_collection.find_one({"name": name}):
+    col = _get_collection()
+    if col.find_one({"name": name}):
         raise HTTPException(status_code=400, detail="Graph already exists")
-
-    empty_graph = nx.Graph()
-    graph_data = serialize_graph(name, empty_graph)
-    graph_collection.insert_one(graph_data)
+    col.insert_one(serialize_graph(name, nx.Graph()))
     return {"message": "Graph created successfully"}
 
 
 @graphdb.get("/graph/{name}")
 async def read_graph(name: str):
-    """Read graph data from the database.
-
-    Use:
-        Use the nx.node_link_graph(returned_data) function to get a NetworkX graph
-
-    Args:
-        name (str): Name of the graph
-
-    Raises:
-        HTTPException: If graph not found
-
-    Returns:
-        dict: NetworkX graph data
-    """
-    document = graph_collection.find_one({"name": name})
+    """Read graph data; use nx.node_link_graph(result, edges="links") to reconstruct."""
+    col = _get_collection()
+    document = col.find_one({"name": name})
     if not document:
         raise HTTPException(status_code=404, detail="Graph not found")
-
-    graph = deserialize_graph(document)
-    return nx.node_link_data(graph)
+    return nx.node_link_data(deserialize_graph(document), edges=EDGES)
 
 
 @graphdb.get("/graphs")
 async def list_graphs():
-    documents = graph_collection.find()
-    return [document["name"] for document in documents]
+    col = _get_collection()
+    return [doc["name"] for doc in col.find()]
 
 
 @graphdb.post("/graph/{name}/node")
 async def create_node(name: str, node_id: str):
-    result = graph_collection.find_one_and_update(
+    col = _get_collection()
+    result = col.find_one_and_update(
         {"name": name},
         {"$addToSet": {"nodes": {"id": node_id}}},
         return_document=ReturnDocument.AFTER,
@@ -134,7 +122,8 @@ async def create_node(name: str, node_id: str):
 
 @graphdb.post("/graph/{name}/edge")
 async def create_edge(name: str, source: str, target: str):
-    result = graph_collection.find_one_and_update(
+    col = _get_collection()
+    result = col.find_one_and_update(
         {"name": name},
         {"$addToSet": {"edges": {"source": source, "target": target}}},
         return_document=ReturnDocument.AFTER,
@@ -146,7 +135,8 @@ async def create_edge(name: str, source: str, target: str):
 
 @graphdb.delete("/graph/{name}/node")
 async def delete_node(name: str, node_id: str):
-    result = graph_collection.find_one_and_update(
+    col = _get_collection()
+    result = col.find_one_and_update(
         {"name": name},
         {"$pull": {"nodes": {"id": node_id}}},
         return_document=ReturnDocument.AFTER,
@@ -158,7 +148,8 @@ async def delete_node(name: str, node_id: str):
 
 @graphdb.delete("/graph/{name}/edge")
 async def delete_edge(name: str, source: str, target: str):
-    result = graph_collection.find_one_and_update(
+    col = _get_collection()
+    result = col.find_one_and_update(
         {"name": name},
         {"$pull": {"edges": {"source": source, "target": target}}},
         return_document=ReturnDocument.AFTER,
@@ -170,7 +161,8 @@ async def delete_edge(name: str, source: str, target: str):
 
 @graphdb.delete("/graph/{name}")
 async def delete_graph(name: str):
-    result = graph_collection.delete_one({"name": name})
+    col = _get_collection()
+    result = col.delete_one({"name": name})
     if not result.deleted_count:
         raise HTTPException(status_code=404, detail="Graph not found")
     return {"message": "Graph deleted successfully"}
@@ -181,5 +173,6 @@ app.include_router(graphdb)
 
 # The following block is only used when running this script directly, not through Dockerfile
 if __name__ == "__main__":
-    import uvicorn 
+    import uvicorn
+
     uvicorn.run(app, host="0.0.0.0", port=8000)

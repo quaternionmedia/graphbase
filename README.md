@@ -6,6 +6,10 @@ Can also be used during developemnt, for a simple and light database and api ser
 
 Many options to choose how you use!
 
+`MONGODB_URI` names the database, `mongodb://localhost:27017/` by default. Set it in the environment to use another; one with a login takes `mongodb://<user>:<password>@<host>:27017/?authSource=admin`.
+
+The database and API that `docker compose` starts ask for no login, and only this machine can reach them.
+
 <details>
 <summary> <h2 style="display: inline-block;"> Run Fast API App and Database </summary>
 
@@ -49,7 +53,7 @@ To add Graphbase a submodule to your project;
 2. Run the below command
 
    ```
-   git submodule add https://github.com/quaternionmedia/moe.git graphbase
+   git submodule add https://github.com/quaternionmedia/graphbase.git graphbase
    ```
 
 </details>
@@ -78,10 +82,14 @@ Graphbase can be installed locally to use as a py library in your project.
    pip install .[test]
    ```
 
-3. Run pytest command
+3. Run pytest command, against an empty database
 
    ```
    pytest
    ```
 
 </details>
+
+## License
+
+MIT. See [LICENSE](LICENSE).
