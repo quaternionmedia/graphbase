@@ -13,6 +13,21 @@ services:
     networks:
       - db_net
 
+  graphbase-api:
+    container_name: graphbase-api
+    image: graphbase-api
+    build:
+      context: .
+      dockerfile: ./Dockerfile
+    ports:
+      - '127.0.0.1:8000:8000'
+    environment:
+      MONGODB_URI: mongodb://mongodb:27017/
+    depends_on:
+      - mongodb
+    networks:
+      - db_net 
+
 volumes:
   mongodb_data:
 
